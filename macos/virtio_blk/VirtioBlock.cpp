@@ -18,6 +18,11 @@
 #define super IOBlockStorageDevice
 OSDefineMetaClassAndStructors(io_virtio_VirtioBlock, IOBlockStorageDevice)
 
+/* IOInterrupts.h has it from 10.5; the 10.4u SDK the Intel build is made with does not. */
+#ifndef kIOInterruptTypePCIMessaged
+#define kIOInterruptTypePCIMessaged 0x00010000
+#endif
+
 /* Legacy virtio PCI: the common header in the I/O BAR, then -- with MSI-X off, as it is here --
  * the device's own configuration at 20. IOPCIDevice's ioRead/ioWrite present PCI's little-endian
  * registers in the host's order. */
@@ -96,10 +101,58 @@ enum {
 /* PCI configuration space, spelled out because 10.0's headers name only some of it. */
 enum {
     kConfigCommand     = 0x04,
+    kConfigStatus      = 0x06,
     kConfigBAR0        = 0x10,
+    kConfigCapPtr      = 0x34,
     kCommandIO         = 0x0001,
-    kCommandBusMaster  = 0x0004
+    kCommandBusMaster  = 0x0004,
+    kPCIStatusCapList  = 0x0010,
+    kCapMSI            = 0x05,
+    kCapMSIX           = 0x11
 };
+
+/* Which of the provider's interrupts to take (0.3.0 on): a plain MSI vector where the device
+ * offers MSI and not MSI-X, else the line, index 0 -- Virtio9P 0.3.0's choice. QEMU gives the
+ * device plain MSI with x-legacy-msi=on (steigr/qemu-vm-container-macos-guest's patches/qemu
+ * 0092) and vectors=0. A vector does not go through the IOAPIC, where with two CPUs a
+ * level-triggered INTx the device raised is now and then not delivered: Leopard and Snow Leopard
+ * lost 15 and 10 in that repository's gauntlet run 2026-11-25-83697f6, each recovered by the
+ * watchdog (its issue #233). MSI-X is never taken: enabled, it moves the legacy header's device
+ * configuration from 20 to 24, which this driver does not follow, and leaves the queue without a
+ * vector -- High Sierra, whose IOPCIFamily offers a messaged vector for virtio-pci's own MSI-X,
+ * lost 40 and polled when a first 0.3.0 took it (2026-11-28). Plain MSI leaves the header where it
+ * is, and the ISR is still read and cleared as on the line. */
+static bool hasCapability(IOPCIDevice *pci, UInt8 id)
+{
+    UInt8 at;
+    int n;
+
+    if (!(pci->configRead16(kConfigStatus) & kPCIStatusCapList))
+        return false;
+    at = pci->configRead8(kConfigCapPtr) & ~3;
+    for (n = 0; at && n < 48; n++) {
+        if (pci->configRead8(at) == id)
+            return true;
+        at = pci->configRead8(at + 1) & ~3;
+    }
+    return false;
+}
+
+static int interruptIndex(IOPCIDevice *pci, bool *messaged)
+{
+    int type, i;
+
+    *messaged = false;
+    if (!hasCapability(pci, kCapMSI) || hasCapability(pci, kCapMSIX))
+        return 0;
+    for (i = 0; pci->getInterruptType(i, &type) == kIOReturnSuccess; i++) {
+        if (type & kIOInterruptTypePCIMessaged) {
+            *messaged = true;
+            return i;
+        }
+    }
+    return 0;
+}
 
 static inline UInt32 roundPage(UInt32 n) { return (n + kPage - 1) & ~(UInt32)(kPage - 1); }
 
@@ -599,10 +652,13 @@ void io_virtio_VirtioBlock::timeoutAction(OSObject *owner, IOTimerEventSource *)
  * and sits disabled through its reset, as up to 0.2.3 (see start). */
 bool io_virtio_VirtioBlock::interruptAttach()
 {
+    int index;
+
     if (fInterrupt)
         return true;
+    index = interruptIndex(fPCI, &fMessaged);
     fInterrupt = IOFilterInterruptEventSource::filterInterruptEventSource(this, interruptAction,
-                                                                          interruptFilter, fPCI, 0);
+                                                                          interruptFilter, fPCI, index);
     if (!fInterrupt)
         return false;
     if (fWorkLoop->addEventSource(fInterrupt) != kIOReturnSuccess) {
@@ -791,7 +847,7 @@ bool io_virtio_VirtioBlock::start(IOService *provider)
           (unsigned long) fCapacity, (unsigned long) (fCapacity / 2048),
           (fFeatures & kFeatureReadOnly) ? ", read-only" : "",
           fIOBase, fIO ? "" : " (through the bridge)", fSlots,
-          fPolled ? "polled" : "interrupt-driven",
+          fPolled ? "polled" : fMessaged ? "interrupt-driven, on MSI" : "interrupt-driven",
           (fFeatures & kFeatureFlush) ? ", flush" : "");
 
     /* What IOBlockStorageDriver::probe compares the provider's against. */
