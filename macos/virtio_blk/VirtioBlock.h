@@ -243,6 +243,7 @@ private:
     bool                          fRunning;
     bool                          fMediaReported;   /* reportMediaState has said the media is there */
     bool                          fPolled;
+    bool                          fMessaged;    /* the interrupt is an MSI vector, not the line */
     bool                          fTimerArmed;
     UInt32                        fTimerMS;     /* the period it was armed with */
     UInt32                        fStrays;      /* interrupts the device raised while polled */
