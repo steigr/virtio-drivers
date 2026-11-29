@@ -152,10 +152,12 @@ private:
     static bool     interruptFilter(OSObject *owner, IOFilterInterruptEventSource *src);
     static void     interruptAction(OSObject *owner, IOInterruptEventSource *src, int count);
     void            timeoutOccurred();
+    bool            unannounced();
     void            rearm();
 
     IOPCIDevice             *fPCI;
     IOMemoryMap             *fIO;
+    UInt16                  fIOBase;        /* the I/O BAR's address, for the log and unmapped access */
     IOWorkLoop              *fWorkLoop;
     IOCommandGate           *fGate;
     IOTimerEventSource      *fTimer;
@@ -165,6 +167,10 @@ private:
     volatile UInt32 fInterrupts;    /* interrupts taken, */
     UInt32     fInterruptsSeen;     /* as of the last watchdog tick */
     UInt32     fQuietTicks;    /* ticks that found work no interrupt had announced */
+    UInt32     fRecovered;     /* lost interrupts recovered from, */
+    UInt32     fRecoveries;    /* of them since the last interrupt taken */
+    bool       fDrought;       /* recoveries in a row: the watchdog looks every kPollMS */
+    UInt32     fDroughts;
 
     Virtq      fRx;            /* queue 0, the port's receiveq */
     Virtq      fTx;            /* queue 1, its transmitq */
