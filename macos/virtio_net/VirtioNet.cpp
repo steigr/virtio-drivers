@@ -94,10 +94,62 @@ enum {
 /* PCI configuration space, spelled out because 10.0's headers name only some of it. */
 enum {
     kConfigCommand     = 0x04,
+    kPCIConfigStatus   = 0x06,
+    kPCIConfigCapPtr   = 0x34,
     kConfigBAR0        = 0x10,
     kCommandIO         = 0x0001,
-    kCommandBusMaster  = 0x0004
+    kCommandBusMaster  = 0x0004,
+    kPCIStatusCapList  = 0x0010,
+    kCapMSI            = 0x05,
+    kCapMSIX           = 0x11
 };
+
+/* IOInterrupts.h has it from 10.5; the 10.4u SDK the Intel build is made with does not. */
+#ifndef kIOInterruptTypePCIMessaged
+#define kIOInterruptTypePCIMessaged 0x00010000
+#endif
+
+/* Which of the provider's interrupts to take (0.2.4 on): a plain MSI vector where the device
+ * offers MSI and not MSI-X, else the line, index 0 -- Virtio9P 0.3.0's and VirtioBlock 0.3.0's
+ * choice. QEMU gives the device plain MSI with x-legacy-msi=on (steigr/qemu-vm-container-macos-guest's
+ * patches/qemu 0092) and vectors=0. Mac OS X 10.5 resolves some PCI devices through ACPI and the rest
+ * through the configuration space's interrupt line, IRQ 10 or 11, shared with the AHCI: a vector is
+ * the device's alone (that repository's issue #237, "Every q35 PCI device's interrupt line holds its
+ * own APIC line"). MSI-X is never taken: enabled, it moves the legacy header's device configuration
+ * from 20 to 24, which this driver does not follow, and leaves the queues without a vector. Plain MSI
+ * leaves the header where it is, and the ISR is still read and cleared as on the line. 10.4 adds
+ * no vector, PowerPC's platforms none, and the line is taken as before. */
+static bool hasCapability(IOPCIDevice *pci, UInt8 id)
+{
+    UInt8 at;
+    int n;
+
+    if (!(pci->configRead16(kPCIConfigStatus) & kPCIStatusCapList))
+        return false;
+    at = pci->configRead8(kPCIConfigCapPtr) & ~3;
+    for (n = 0; at && n < 48; n++) {
+        if (pci->configRead8(at) == id)
+            return true;
+        at = pci->configRead8(at + 1) & ~3;
+    }
+    return false;
+}
+
+static int interruptIndex(IOPCIDevice *pci, bool *messaged)
+{
+    int type, i;
+
+    *messaged = false;
+    if (!hasCapability(pci, kCapMSI) || hasCapability(pci, kCapMSIX))
+        return 0;
+    for (i = 0; pci->getInterruptType(i, &type) == kIOReturnSuccess; i++) {
+        if (type & kIOInterruptTypePCIMessaged) {
+            *messaged = true;
+            return i;
+        }
+    }
+    return 0;
+}
 
 static inline UInt32 roundPage(UInt32 n) { return (n + kPage - 1) & ~(UInt32)(kPage - 1); }
 
@@ -528,10 +580,13 @@ void io_virtio_VirtioNet::timeoutOccurred()
  */
 bool io_virtio_VirtioNet::interruptAttach()
 {
+    int index;
+
     if (fInterrupt)
         return true;
+    index = interruptIndex(fPCI, &fMessaged);
     fInterrupt = IOFilterInterruptEventSource::filterInterruptEventSource(this, interruptAction,
-                                                                          interruptFilter, fPCI, 0);
+                                                                          interruptFilter, fPCI, index);
     if (fInterrupt && fWorkLoop->addEventSource(fInterrupt) == kIOReturnSuccess)
         return true;
     if (fInterrupt)
@@ -736,7 +791,8 @@ IOReturn io_virtio_VirtioNet::enable(IONetworkInterface *)
     updateLink();
     fOutputQueue->setCapacity(kOutputQueueSize);
     fOutputQueue->start();
-    IOLog("VirtioNet: %s%d up\n", fNetif->getNamePrefix(), (int) fNetif->getUnitNumber());
+    IOLog("VirtioNet: %s%d up%s\n", fNetif->getNamePrefix(), (int) fNetif->getUnitNumber(),
+          fPolled ? ", polled" : fMessaged ? ", interrupt-driven, on MSI" : ", interrupt-driven");
     return kIOReturnSuccess;
 }
 

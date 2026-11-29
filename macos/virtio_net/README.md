@@ -4,6 +4,15 @@
 
 **Maturity:** **Stable** on PowerPC 10.0 to 10.3 (the guests' only NIC) and on Intel 10.5 to 10.13 (8 MB echoed each). **Beta** on 10.4 and 10.14: attaches, traffic not yet tested. 10.15 uses Apple's driver.
 
+**0.2.4** (2026-11-29) takes a plain MSI vector where the device offers MSI and not MSI-X, the
+line otherwise -- VirtioBlock 0.3.0's and Virtio9P 0.3.0's choice. QEMU's virtio-pci has a plain MSI
+capability with `x-legacy-msi=on` (steigr/qemu-vm-container-macos-guest's patches/qemu `0092`), with
+`vectors=0` beside it so that no MSI-X table can be turned on and move the legacy header's device
+configuration. On q35 Mac OS X 10.5 puts the devices it does not resolve through ACPI on their
+configuration space's line, IRQ 10 or 11, which the AHCI shares; a vector is the device's alone
+(that repository's issue #237). "up" says "interrupt-driven, on MSI" when it took one. Without the
+capability, on 10.4 and on PowerPC, it takes the line as before.
+
 ## Build
 
 The kext is built inside a Mac OS X guest with that guest's own Developer Tools: no cross compiler

@@ -189,6 +189,7 @@ private:
     bool                          fLinkReported;
     bool                          fEnabled;
     bool                          fPolled;
+    bool                          fMessaged;    /* the interrupt is an MSI vector, not the line */
     volatile UInt32               fISR;         /* what the filter read, for the action */
     volatile UInt32               fInterrupts;  /* interrupts taken, */
     UInt32                        fInterruptsSeen;  /* as of the last watchdog tick */
