@@ -41,6 +41,28 @@ registered on, the configuration space's fallback line (IOPCIFamily's `resolveLe
 On leopard2's disk under this Mac's QEMU (TCG, 2026-11-16): "interrupt-driven, on MSI", the
 platform's MSIFree from 62 to 61, 2 MiB out at 968 KB/s and in at 1.7 MB/s, no fallback to polling.
 
+## A lost interrupt is recovered from (0.3.1)
+
+Up to 0.3.0 the watchdog turned polling on for good the first time it found work no interrupt had
+announced, twice in a row. Tiger on PowerPC (QEMU's mac99, two consoles: the agent's and, at slot
+0x18, the guest log's) did so on one boot of the install in 7 of its 8 gauntlet runs from
+2026-11-22 to 2026-11-29 (steigr/qemu-vm-container-macos-guest's issue #296). The line named
+neither console nor cause, and a port queue the reader had not drained counted as such work too.
+
+0.3.1 recovers instead, as VirtioBlock's watchdog has since 0.2.5: the ISR is read, which lowers
+the device's line so its next interrupt raises it afresh, and the work is moved. Three recoveries
+in a row turn polling on only on a line that never carried an interrupt; on one that did, the
+watchdog looks every 10 ms until an interrupt comes, and says so. A receive buffer the port's queue
+has no room for is the reader's backlog and no longer counts. Each line names the console by its
+I/O address, and the I/O address is the console's own: up to 0.3.0 it was one static, the last
+console started's.
+
+Run 2026-11-29-85c3825-con031b (tiger-ppc2, the `gcc3-10.3` build): on the 10.4.11 update's boot
+the log console, at 0x1100, logged "an interrupt was lost (ISR 0x1, 0 taken, sent); recovered,
+still interrupt-driven" two seconds after it started. The device had raised its line for its first
+transmit and the guest never took it. No recovery followed and no drought, so its interrupts came
+from then on. Why the first one is lost on that boot is not known.
+
 
 
 A kext links against the kernel's C++ classes, and the compiler that built the kernel decides how

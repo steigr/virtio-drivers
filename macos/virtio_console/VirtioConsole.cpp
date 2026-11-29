@@ -75,7 +75,9 @@ enum {
     kPortQueueSize     = 16384,     /* each direction of the port */
     kPollMS            = 10,        /* the timer's period when polled */
     kWatchdogMS        = 1000,      /* and when the interrupt moves the bytes */
-    kQuietTicksMax     = 2          /* watchdog ticks with unannounced work before polling */
+    kQuietTicksMax     = 2,         /* watchdog ticks with unannounced work before a recovery */
+    kRecoveriesMax     = 3,         /* recoveries in a row before polling, or a drought */
+    kRecoveryLogMax    = 10         /* recoveries logged, and droughts */
 };
 
 /* PCI configuration space, spelled out because 10.0's headers name only some of it. */
@@ -146,13 +148,14 @@ static void   wr16(IOPCIDevice *pci, IOMemoryMap *map, UInt16 base, UInt16 off, 
 static void   wr32(IOPCIDevice *pci, IOMemoryMap *map, UInt16 base, UInt16 off, UInt32 v) { pci->ioWrite32(base + off, v, map); }
 
 /* With the BAR mapped, register offsets are relative to it; without, they are absolute I/O
- * ports, the BAR's own address plus the register. */
-static UInt16 gIOBase;
-#define RD16(o)    rd16(fPCI, fIO, fIO ? 0 : gIOBase, (o))
-#define RD32(o)    rd32(fPCI, fIO, fIO ? 0 : gIOBase, (o))
-#define WR8(o, v)  wr8 (fPCI, fIO, fIO ? 0 : gIOBase, (o), (v))
-#define WR16(o, v) wr16(fPCI, fIO, fIO ? 0 : gIOBase, (o), (v))
-#define WR32(o, v) wr32(fPCI, fIO, fIO ? 0 : gIOBase, (o), (v))
+ * ports, the BAR's own address plus the register (fIOBase). Up to 0.3.0 that address was one
+ * static for every console, the last one started's: two consoles through the bridge would have
+ * shared the second's registers. */
+#define RD16(o)    rd16(fPCI, fIO, fIO ? 0 : fIOBase, (o))
+#define RD32(o)    rd32(fPCI, fIO, fIO ? 0 : fIOBase, (o))
+#define WR8(o, v)  wr8 (fPCI, fIO, fIO ? 0 : fIOBase, (o), (v))
+#define WR16(o, v) wr16(fPCI, fIO, fIO ? 0 : fIOBase, (o), (v))
+#define WR32(o, v) wr32(fPCI, fIO, fIO ? 0 : fIOBase, (o), (v))
 
 void io_virtio_VirtioConsole::deviceReset()
 {
@@ -242,10 +245,10 @@ bool io_virtio_VirtioConsole::deviceStart()
 
     /* The I/O BAR, mapped; failing that, its port number, for IOPCIDevice's own I/O mapping. */
     fIO = fPCI->mapDeviceMemoryWithRegister(kConfigBAR0);
-    gIOBase = (UInt16) (fPCI->configRead32(kConfigBAR0) & ~(UInt32) 3);
+    fIOBase = (UInt16) (fPCI->configRead32(kConfigBAR0) & ~(UInt32) 3);
     cmd = fPCI->configRead16(kConfigCommand);
     fPCI->configWrite16(kConfigCommand, cmd | kCommandIO | kCommandBusMaster);
-    IOLog("VirtioConsole: I/O at 0x%x%s\n", gIOBase, fIO ? ", mapped" : ", through the bridge");
+    IOLog("VirtioConsole: I/O at 0x%x%s\n", fIOBase, fIO ? ", mapped" : ", through the bridge");
 
     deviceReset();
     WR8(kVirtioStatus, kStatusAcknowledge);
@@ -341,11 +344,12 @@ void io_virtio_VirtioConsole::poll()
         setStateGated(queueState(), kQueueStateMask);
 }
 
-/* The timer: every 10 ms while the port is open, polled; every second otherwise, a watchdog. */
+/* The timer: every 10 ms while the port is open, polled or in a drought; every second otherwise, a
+ * watchdog. */
 void io_virtio_VirtioConsole::rearm()
 {
     if (fState & PD_S_ACTIVE)
-        fTimer->setTimeoutMS(fPolled ? kPollMS : kWatchdogMS);
+        fTimer->setTimeoutMS(fPolled || fDrought ? kPollMS : kWatchdogMS);
 }
 
 void io_virtio_VirtioConsole::pollAction(OSObject *owner, IOTimerEventSource *)
@@ -353,20 +357,73 @@ void io_virtio_VirtioConsole::pollAction(OSObject *owner, IOTimerEventSource *)
     ((io_virtio_VirtioConsole *) owner)->timeoutOccurred();
 }
 
-/* Interrupt-driven, work that turns up with no interrupt since the last tick -- the platform did
- * not route the line -- twice in a row turns polling on for good. */
+/* Work for the interrupt to announce: a used receive buffer the port's queue has room for, or the
+ * transmit buffer back. A receive buffer the port's queue cannot take yet is the reader's backlog,
+ * not a lost interrupt: it waits for the reader (dequeueData), and no interrupt is due for it. */
+bool io_virtio_VirtioConsole::unannounced()
+{
+    if (fTxBusy && fTx.lastUsed != *fTx.usedIdx)
+        return true;
+    if (fRx.lastUsed != *fRx.usedIdx) {
+        UInt32 len;
+
+        barrier();
+        len = fRx.usedRing[fRx.lastUsed % fRx.num].len;
+        if (len > fRx.bufSize)
+            len = fRx.bufSize;
+        return len <= fRxQ.size - fRxQ.count;
+    }
+    return false;
+}
+
+/* Interrupt-driven, the timer is a watchdog: work that no interrupt announced, twice in a row, is a
+ * lost interrupt and is recovered from -- the ISR read, which lowers the device's line so that its
+ * next interrupt raises it afresh, and the work moved. Only when recoveries keep coming with no
+ * interrupt between them does the line count as not working: never one taken, the platform does
+ * not route it, and polling is on for good; some taken before, a drought, and the watchdog looks
+ * every kPollMS until an interrupt comes.
+ *
+ * Up to 0.3.0 the first lost interrupt turned polling on for good, and the line said nothing of
+ * which console or why. Tiger on PowerPC (tiger-ppc2, mac99) did so on one boot of the install in
+ * 7 of its 8 gauntlet runs from 2026-11-22 to 2026-11-29 (steigr/qemu-vm-container-macos-guest's
+ * issue #296); every later boot took interrupts on both consoles. A full port queue counted as
+ * unannounced work too (unannounced). VirtioBlock's watchdog recovers the same way since 0.2.5. */
 void io_virtio_VirtioConsole::timeoutOccurred()
 {
     if (!fPolled && fInterrupt) {
-        bool pending = fRx.lastUsed != *fRx.usedIdx || (fTxBusy && fTx.lastUsed != *fTx.usedIdx);
-
-        if (pending && fInterrupts == fInterruptsSeen) {
+        if (fInterrupts != fInterruptsSeen) {
+            fRecoveries = 0;    /* interrupts came since the last recovery */
+            if (fDrought) {
+                fDrought = false;
+                if (fDroughts <= kRecoveryLogMax)
+                    IOLog("VirtioConsole: at 0x%x, interrupts come again (%u taken, %u recovered from); the watchdog is back to %d ms\n",
+                          (unsigned) fIOBase, (unsigned) fInterrupts, (unsigned) fRecovered, kWatchdogMS);
+            }
+        }
+        if (fInterrupts == fInterruptsSeen && unannounced()) {
             if (++fQuietTicks >= kQuietTicksMax) {
-                IOLog("VirtioConsole: the device raises no interrupt; polling every %d ms instead\n", kPollMS);
-                fInterrupt->disable();
-                fPolled = true;
-                *fRx.availFlags = kAvailNoInterrupt;
-                *fTx.availFlags = kAvailNoInterrupt;
+                UInt8 isr = rd8(fPCI, fIO, fIO ? 0 : fIOBase, kVirtioISR);    /* lowers the line */
+                bool rx = fRx.lastUsed != *fRx.usedIdx;
+
+                fQuietTicks = 0;
+                fRecovered++;
+                if (++fRecoveries >= kRecoveriesMax && fInterrupts == 0) {
+                    IOLog("VirtioConsole: at 0x%x, the device raises no interrupt (ISR 0x%x, %u recovered from); polling every %d ms instead\n",
+                          (unsigned) fIOBase, isr, (unsigned) fRecovered, kPollMS);
+                    fInterrupt->disable();
+                    fPolled = true;
+                    *fRx.availFlags = kAvailNoInterrupt;
+                    *fTx.availFlags = kAvailNoInterrupt;
+                } else if (fRecoveries >= kRecoveriesMax) {
+                    if (!fDrought) {
+                        fDrought = true;
+                        if (++fDroughts <= kRecoveryLogMax)
+                            IOLog("VirtioConsole: at 0x%x, %u interrupts in a row were lost (%u taken, %u recovered from); the watchdog looks every %d ms until one comes\n",
+                                  (unsigned) fIOBase, (unsigned) fRecoveries, (unsigned) fInterrupts, (unsigned) fRecovered, kPollMS);
+                    }
+                } else if (fRecovered <= kRecoveryLogMax)
+                    IOLog("VirtioConsole: at 0x%x, an interrupt was lost (ISR 0x%x, %u taken, %s); recovered, still interrupt-driven\n",
+                          (unsigned) fIOBase, isr, (unsigned) fInterrupts, rx ? "received" : "sent");
             }
         } else
             fQuietTicks = 0;
@@ -381,7 +438,7 @@ bool io_virtio_VirtioConsole::interruptFilter(OSObject *owner, IOFilterInterrupt
 {
     io_virtio_VirtioConsole *me = (io_virtio_VirtioConsole *) owner;
 
-    if (!rd8(me->fPCI, me->fIO, me->fIO ? 0 : gIOBase, kVirtioISR))
+    if (!rd8(me->fPCI, me->fIO, me->fIO ? 0 : me->fIOBase, kVirtioISR))
         return false;   /* someone else's, on a shared line */
     OSIncrementAtomic((SInt32 *) &me->fInterrupts);
     return true;
@@ -514,7 +571,7 @@ void io_virtio_VirtioConsole::stop(IOService *provider)
         fNub->release();
         fNub = 0;
     }
-    if (fPCI && (fIO || gIOBase))
+    if (fPCI && (fIO || fIOBase))
         deviceReset();
     if (fPCI && fPCI->isOpen(this))
         fPCI->close(this);
