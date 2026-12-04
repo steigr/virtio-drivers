@@ -1,0 +1,112 @@
+# CI for the drivers' host-testable code, following https://git.stei.gr/docs/build.
+#
+#   lint   shellcheck on ci/ (the runner-side scripts); cppcheck (warnings and
+#          portability) on every C and C++ source, with the false positives in
+#          tests/cppcheck.supp
+#   test   the host tests (tests/Makefile): the IRIX split rings and 9P client,
+#          the IRIX virtio_serial driver against a fake kernel and device, and
+#          the Mac OS X kext's 9P client against a fake transport. Built with
+#          -std=c99 -Wall -Wextra -Werror, ASan and UBSan, and --coverage;
+#          gcovr's Cobertura report goes to gocov (code.stei.gr/coverage), then
+#          a coverage gate.
+#
+# The drivers themselves are compiled, packaged and published by the guest
+# workflows (irix-*.yml, macos-*.yml) on the IRIX and Mac OS X runners, on a push
+# to main that touches them. This workflow runs only on ubuntu-latest and adds
+# nothing to the guests; the host tests live in tests/, outside the guest
+# workflows' paths, so changing them does not rebuild a driver. The macOS IOKit
+# drivers (the .cpp files) have no host tests: they are C++ against IOKit.
+#
+# Secrets: none. The gocov upload authenticates with the job's OIDC identity
+# token from git.stei.gr (enable-openid-connect below); gocov trusts
+# https://git.stei.gr/api/actions for the connected workspace "virtualization".
+# A GOCOV_TOKEN secret, if one is ever set, is used instead.
+#
+# Publishes nothing.
+
+name: ci
+
+# Lets jobs mint an OIDC identity token: the gocov upload's credential.
+enable-openid-connect: true
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+env:
+  GOCOV_VERSION: v0.38.0
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: https://github.com/actions/checkout@v7
+      - name: Install shellcheck and cppcheck
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq shellcheck cppcheck
+          shellcheck --version | sed -n 2p
+          cppcheck --version
+      - name: shellcheck
+        run: shellcheck ci/*.sh
+      - name: cppcheck
+        run: |
+          cppcheck -q --enable=warning,portability --std=c99 --error-exitcode=1 \
+            --suppressions-list=tests/cppcheck.supp -i build .
+
+  test:
+    runs-on: ubuntu-latest
+    env:
+      # Line coverage of the host-tested sources; raise it with the tests.
+      COVERAGE_MIN: "95"
+    steps:
+      - uses: https://github.com/actions/checkout@v7
+      - name: Install gcc and gcovr
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq gcc make gcovr
+          gcc --version | head -1
+          gcovr --version | head -1
+      - name: Host tests with coverage
+        # LeakSanitizer needs ptrace, which the runner's container does not allow; the IRIX
+        # tests' kernel counts the driver's allocations itself (tests/irix/kernel.c).
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+        run: make -C tests COVERAGE=1
+      - name: Coverage report
+        run: |
+          gcovr --root . --exclude 'tests/' --exclude '.*/tests/' \
+            --cobertura coverage.xml --txt
+          if grep -q 'filename="/' coverage.xml; then
+            echo "::error::coverage.xml has absolute paths"; grep 'filename="/' coverage.xml | head; exit 1
+          fi
+      - name: Upload coverage to gocov
+        env:
+          GOCOV_TOKEN: ${{ secrets.GOCOV_TOKEN }}
+          GOCOV_SERVER: https://code.stei.gr/coverage
+        run: |
+          # Without a token the CLI uploads with the job's OIDC identity token.
+          if [ -z "$GOCOV_TOKEN" ] && [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]; then
+            echo "::warning::neither GOCOV_TOKEN nor an OIDC identity token (fork pull request?); skipping the upload"
+            exit 0
+          fi
+          arch=$(uname -m); case "$arch" in x86_64) arch=amd64;; aarch64|arm64) arch=arm64;; esac
+          base="https://github.com/gocov/gocov/releases/download/$GOCOV_VERSION"
+          bin="$HOME/.cache/gocov/gocov-$GOCOV_VERSION-linux-$arch"
+          if [ ! -x "$bin" ]; then
+            mkdir -p "$(dirname "$bin")"
+            curl -fsSL "$base/gocov-linux-$arch" -o "$bin.download"
+            curl -fsSL "$base/checksums.txt" -o "$bin.checksums"
+            want=$(awk -v f="gocov-linux-$arch" '$2 == f {print $1}' "$bin.checksums")
+            echo "$want  $bin.download" | sha256sum -c -
+            chmod +x "$bin.download"
+            mv "$bin.download" "$bin"
+          fi
+          "$bin" upload coverage.xml
+      - name: Coverage gate
+        run: |
+          gcovr --root . --exclude 'tests/' --exclude '.*/tests/' \
+            --print-summary --fail-under-line "$COVERAGE_MIN" \
+            || { echo "::error::line coverage is below ${COVERAGE_MIN}%"; exit 1; }

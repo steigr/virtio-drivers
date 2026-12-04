@@ -1,0 +1,18 @@
+// cppcheck findings that are not bugs, for ci.yml's lint job. Each names its file, not a line.
+//
+// The tests' checks are asserts around the calls under test; they never build with NDEBUG.
+assertWithSideEffect:tests/*
+assertWithSideEffect:irix/*/tests/*
+// The kext's kmod_info: KMOD_EXPLICIT_DECL is the xnu macro that makes it.
+unknownMacro:macos/*/*_info.c
+// copyin fills args before it is read.
+uninitvar:macos/virtio_9p/p9fs_bsd_vfsops.c
+// The read loop leaves its inner wait only with b set.
+nullPointerRedundantCheck:irix/virtio_serial/virtio_serial.c
+// A port number with %d: there are at most 31. Changing it rebuilds and republishes the
+// driver on the IRIX guest; it can go with the driver's next change.
+invalidPrintfArgType_sint:irix/virtio_serial/virtio_serial.c
+// The kexts are C++ for GCC 2.95 and Apple's GCC 3 and 4, IOKit style: C casts throughout.
+dangerousTypeCast:macos/*/*.cpp
+// p9test runs in the IRIX guest; a failed malloc there ends the test either way.
+nullPointerOutOfMemory:irix/virtio_9p/tests/p9test.c
