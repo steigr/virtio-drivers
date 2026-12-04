@@ -12,3 +12,7 @@ nullPointerRedundantCheck:irix/virtio_serial/virtio_serial.c
 // A port number with %d: there are at most 31. Changing it rebuilds and republishes the
 // driver on the IRIX guest; it can go with the driver's next change.
 invalidPrintfArgType_sint:irix/virtio_serial/virtio_serial.c
+// The kexts are C++ for GCC 2.95 and Apple's GCC 3 and 4, IOKit style: C casts throughout.
+dangerousTypeCast:macos/*/*.cpp
+// p9test runs in the IRIX guest; a failed malloc there ends the test either way.
+nullPointerOutOfMemory:irix/virtio_9p/tests/p9test.c

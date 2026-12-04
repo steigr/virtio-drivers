@@ -70,6 +70,10 @@ jobs:
           gcc --version | head -1
           gcovr --version | head -1
       - name: Host tests with coverage
+        # LeakSanitizer needs ptrace, which the runner's container does not allow; the IRIX
+        # tests' kernel counts the driver's allocations itself (tests/irix/kernel.c).
+        env:
+          ASAN_OPTIONS: detect_leaks=0
         run: make -C tests COVERAGE=1
       - name: Coverage report
         run: |
@@ -104,5 +108,5 @@ jobs:
       - name: Coverage gate
         run: |
           gcovr --root . --exclude 'tests/' --exclude '.*/tests/' \
-            --print-summary --fail-under-line "$COVERAGE_MIN" -o /dev/null \
+            --print-summary --fail-under-line "$COVERAGE_MIN" \
             || { echo "::error::line coverage is below ${COVERAGE_MIN}%"; exit 1; }

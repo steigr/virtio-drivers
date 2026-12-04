@@ -836,6 +836,7 @@ test_wait_and_signals(void)
 	dev_t d;
 	size_t n;
 
+	memset(big, 'w', sizeof(big));
 	attach_usual(3);
 	d = port_dev("virtio-serial/port1");
 	assert(virtio_serial_open(&d, 0, 0, NULL) == 0);
