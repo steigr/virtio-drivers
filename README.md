@@ -35,8 +35,20 @@ irix/<driver>/       sources, Makefile (smake), init script, tests, README.md
 irix/virtio/         the shared transport layer and virtio.mk, which each IRIX Makefile includes
 irix/ci/             builds, installs and describes an inst package in the IRIX guest
 ci/                  runner side, both platforms: package registry and update publisher uploads
-.forgejo/workflows/  one workflow per driver: <platform>-<driver>.yml
+tests/               host tests of the code that runs without a kernel (make -C tests)
+.forgejo/workflows/  one workflow per driver: <platform>-<driver>.yml, and ci.yml
 ```
+
+## Host tests
+
+`make -C tests` builds and runs, on the build host, with ASan, UBSan and warnings as errors:
+the IRIX split rings and 9P client (their tests are beside them, in `irix/*/tests`), the IRIX
+`virtio_serial` driver as it is, against stand-ins for the IRIX kernel and a fake
+virtio-serial device, and the Mac OS X kext's 9P client, against stand-ins for the xnu
+headers. `ci.yml` runs them on every pull request and push, with coverage
+([gocov](https://code.stei.gr/coverage)), and lints `ci/` with shellcheck and the sources with
+cppcheck. The host tests live outside `irix/` and `macos/` so that changing them does not
+rebuild and republish a driver.
 
 ## Releases
 
