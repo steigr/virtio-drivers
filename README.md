@@ -74,7 +74,7 @@ Everything about the runners and the infrastructure is configured on the organis
 | `MACOS_GUEST_SSH` | variable | the Panther guest's ssh destination (`user@host`) |
 | `MACOS_SHARE_DIR` | variable | the directory shared with the guest, as the runner sees it |
 | `MACOS_GUEST_SHARE` | variable | the same directory, as the guest sees it |
-| `MACOS_GUEST_PASSWORD` | secret | the guest account's sudo password |
+| `MACOS_GUEST_PASSWORD` | variable | the guest account's sudo password |
 | `IRIS_SSH_DIR` | variable | where the IRIX runner keeps the guest's ssh key |
 
 ## History
