@@ -1,6 +1,6 @@
 #!/bin/sh
 # Writes an installp package's changelog for the appcast-publisher (publisher-client.sh's CHANGELOG) to stdout: the
-# changelog published for the package, with an entry for this build on top. The AIX landing page shows it under What's new.
+# changelog published for the package, with an entry for this build on top. It is served beside the package.
 # irix/ci/changelog.sh with AIX's words: the same script is in each repository that publishes packages.
 #
 #   changelog.sh <package> <version> <checkout> [<upstream> <notes-url>]

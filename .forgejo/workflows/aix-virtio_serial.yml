@@ -2,7 +2,7 @@
 # gcc from the AIX Toolbox), makes its installp fileset devices.pci.f41a0300.rte (aix/ci/build-package.sh,
 # mkinstallp), installs it, runs cfgmgr, removes it and checks that nothing of it is left (aix/ci/test-package.sh).
 # On main it is published twice: as the generic package aix_virtio_serial of this organisation (under its
-# version and latest), and to the update publisher (its AIX landing page), with a changelog.
+# version and latest), and to the update publisher (served at $UPDATES_URL/aix_virtio_serial/), with a changelog.
 #
 # The runner is a host runner on the Mac beside dompteur's aix73 guest, which it reaches over ssh with its own
 # key: qga-guests-mac (label aix), registered at the organisation; virtualization/qemu-guest-agent's AIX workflow

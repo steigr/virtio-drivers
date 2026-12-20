@@ -66,7 +66,7 @@ driver in its platform's guest, checks the package there, and publishes it twice
 - to this organisation's generic packages, as `<platform>_<driver>`, under its version and
   `latest`;
 - to the update publisher, which serves it at `$UPDATES_URL/<platform>_<driver>/`; the IRIX
-  packages are also listed on its IRIX landing page, the AIX ones on its AIX landing page.
+  packages are also listed on its IRIX landing page.
 
 The AIX runner is a Mac outside the cluster, so the AIX workflows publish to the update
 publisher from a cluster runner (`ubuntu-latest`), which takes the `.bff` from the registry.
