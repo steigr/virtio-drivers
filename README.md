@@ -41,6 +41,7 @@ irix/ci/             builds, installs and describes an inst package in the IRIX 
 aix/<driver>/        sources, Makefile (AIX make), ODM definitions (.add), tests, README.md
 aix/virtio/          the shared transport layer and virtio.mk, which each AIX Makefile includes
 aix/tests/           boot-aix.sh (an AIX 7.3 guest with both devices) and ga.py (its guest agent)
+aix/ci/              builds, installs, configures and removes an installp fileset in the AIX guest
 ci/                  runner side, both platforms: package registry and update publisher uploads
 tests/               host tests of the code that runs without a kernel (make -C tests)
 .forgejo/workflows/  one workflow per driver: <platform>-<driver>.yml, and ci.yml
@@ -55,8 +56,7 @@ virtio-serial device, the Mac OS X kext's 9P client, against stand-ins for the x
 headers, and the AIX copies of the split rings and the 9P client. `ci.yml` runs them on every pull request and push, with coverage
 ([gocov](https://code.stei.gr/coverage)), and lints `ci/` with shellcheck and the sources with
 cppcheck. The host tests live outside `irix/`, `macos/` and `aix/` so that changing them does not
-rebuild and republish a driver. The AIX drivers have no release workflow yet: they are built and
-tested in an AIX guest by hand ([aix/CLAUDE.md](aix/CLAUDE.md)).
+rebuild and republish a driver.
 
 ## Releases
 
@@ -66,7 +66,10 @@ driver in its platform's guest, checks the package there, and publishes it twice
 - to this organisation's generic packages, as `<platform>_<driver>`, under its version and
   `latest`;
 - to the update publisher, which serves it at `$UPDATES_URL/<platform>_<driver>/`; the IRIX
-  packages are also listed on its IRIX landing page.
+  packages are also listed on its IRIX landing page, the AIX ones on its AIX landing page.
+
+The AIX runner is a Mac outside the cluster, so the AIX workflows publish to the update
+publisher from a cluster runner (`ubuntu-latest`), which takes the `.bff` from the registry.
 
 Both uploads use the job's ID token: the registry accepts it through an Authorized Integration
 whose audience is the organisation variable `AUD`, the publisher through its policy for this
@@ -84,6 +87,8 @@ Everything about the runners and the infrastructure is configured on the organis
 | `MACOS_GUEST_SHARE` | variable | the same directory, as the guest sees it |
 | `MACOS_GUEST_PASSWORD` | variable | the guest account's sudo password |
 | `IRIS_SSH_DIR` | variable | where the IRIX runner keeps the guest's ssh key |
+| `AIX_RUNNER` | variable | the label of the runner beside the AIX 7.3 guest; unset, the AIX workflows do nothing |
+| `AIX_GUEST_SSH` | variable | the AIX guest's ssh destination (`user@host`), as that runner reaches it |
 
 ## History
 

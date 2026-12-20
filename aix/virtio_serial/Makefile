@@ -28,7 +28,7 @@ $(OBJDIR)/cfgvioser.o: cfgvioser.c virtio_serial.h $(VIRTIO)/cfgvirtio.h $(VIRTI
 	$(CC) $(UCFLAGS) -c -o $@ cfgvioser.c
 
 $(OBJDIR)/cfgvioser: $(OBJDIR)/cfgvioser.o $(OBJDIR)/cfgvirtio.o
-	$(CC) -maix64 -o $@ $(OBJDIR)/cfgvioser.o $(OBJDIR)/cfgvirtio.o -lcfg -lodm
+	$(CC) -maix64 $(ULDFLAGS) -o $@ $(OBJDIR)/cfgvioser.o $(OBJDIR)/cfgvirtio.o -lcfg -lodm
 
 $(OBJDIR)/ucfgvioser: $(OBJDIR)/cfgvioser
 	cp $(OBJDIR)/cfgvioser $@

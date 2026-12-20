@@ -15,6 +15,9 @@ KCFLAGS	= -maix64 -O2 -D_KERNEL -D__64BIT_KERNEL -D_AIX -ffreestanding \
 	  -mno-altivec -mno-vsx -msoft-float -Wall -Wno-unused-parameter \
 	  -I. -I$(VIRTIO)
 UCFLAGS	= -maix64 -O2 -Wall -I. -I$(VIRTIO)
+# The installed programs (methods run by cfgmgr as root, mount_9p) need only AIX's own
+# libraries: no search of gcc's or the Toolbox's directories.
+ULDFLAGS = -Wl,-blibpath:/usr/lib:/lib
 KLDFLAGS = -b64 -bM:SRE -bI:$(OBJDIR)/kernex.exp
 TRANS	= $(OBJDIR)/virtq.o $(OBJDIR)/virtio_pci.o $(OBJDIR)/kutil.o
 VIRTIO_HDRS = $(VIRTIO)/virtio_bus.h $(VIRTIO)/virtq.h $(VIRTIO)/virtio_dds.h \

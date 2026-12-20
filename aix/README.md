@@ -31,6 +31,27 @@ own `make`, from the driver's folder: `make`, `make install`, `cfgmgr -l pci0`. 
 `/tmp/<driver>.obj`. The kernel extensions are 64-bit, link against the running kernel's exports
 (read from `/unix`), and need neither `bos.adt.syscalls` nor `libcsys.a`.
 
+## Packages
+
+Each driver is an installp fileset named as IBM names an adapter's, so that `cfgmgr` asks for it
+by that name when it finds the function: `devices.pci.f41a0300.rte` (virtio_serial) and
+`devices.pci.f41a0900.rte` (virtio_9p, with `mount_9p`). [`ci/build-package.sh`](ci/build-package.sh)
+builds one in AIX (as root, with `bos.adt.insttools` for `mkinstallp`), and
+[`ci/test-package.sh`](ci/test-package.sh) installs, configures and removes it. The workflows
+`aix-virtio_serial.yml` and `aix-virtio_9p.yml` publish them as `aix_virtio_serial` and
+`aix_virtio_9p`, versioned `1.<yy>.<mmdd>.<n>`.
+
+```sh
+installp -acgXYd virtio_9p-1.26.1220.1.bff devices.pci.f41a0900.rte
+cfgmgr -l pci0                    # v9p0 Available; cfgmgr does it at every boot
+installp -u devices.pci.f41a0900.rte   # removes the adapters first; refused while one is busy
+```
+
+The predefined device goes in as IBM's filesets do it, as an `.odmadd` in the fileset's usr part,
+taken out by its `.odmdel` and `.unodmadd`; a fileset installed over a `make install` replaces its
+definitions rather than adding a second set. A new level over a configured adapter leaves the old
+driver loaded until `rmdev -l` and `mkdev -l`, or a reboot.
+
 ## Tests
 
 End to end against a guest booted by [`tests/boot-aix.sh`](tests/boot-aix.sh):

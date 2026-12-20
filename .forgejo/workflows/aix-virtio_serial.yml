@@ -1,0 +1,148 @@
+# aix/virtio_serial: on an AIX runner, the AIX 7.3 guest builds the virtio-serial driver (make in aix/virtio_serial,
+# gcc from the AIX Toolbox), makes its installp fileset devices.pci.f41a0300.rte (aix/ci/build-package.sh,
+# mkinstallp), installs it, runs cfgmgr, removes it and checks that nothing of it is left (aix/ci/test-package.sh).
+# On main it is published twice: as the generic package aix_virtio_serial of this organisation (under its
+# version and latest), and to the update publisher (its AIX landing page), with a changelog.
+#
+# The runner is a host runner on the Mac beside dompteur's aix73 guest, which it reaches over ssh with its own
+# key (qga-guests-mac, label aix, as virtualization/qemu-guest-agent's AIX workflow uses it). That guest has no
+# virtio devices (dompteur's QEMU policy gives pseries none), so the job checks the package and what cfgmgr does
+# with it, not the adapter; aix/tests/boot-aix.sh boots a guest that has both. What the guest needs: gcc and make
+# from the AIX Toolbox, bos.adt.insttools (mkinstallp), bos.adt.include, and root for the ssh user (installp).
+#
+# Where things are comes from Actions variables, so nothing about the infrastructure is in this repository:
+#   vars.AIX_RUNNER      the runner's label; unset: no job runs
+#   vars.AIX_GUEST_SSH   user@host the runner reaches the AIX guest as
+#   vars.AUD             the audience of the Authorized Integration that uploads packages (write:package)
+#   vars.PUBLISHER_URL   the update publisher's service, reachable only inside the cluster: so a cluster runner
+#                        takes the .bff from the registry and publishes it, as qemu-guest-agent's AIX workflow does
+#   vars.UPDATES_URL     where the publisher serves the packages (the published changelog)
+# Every token is the job's ID token; the publisher's policy for this repository and workflow decides whether it
+# may publish aix_virtio_serial. Dispatched from another branch it builds and checks, and publishes nothing.
+#
+# The version is installp's level: 1.<yy>.<mmdd>.<n>, the commit's UTC date and its number that day, such as
+# 1.26.1220.1. The registry, the publisher and the .bff's name carry the same.
+name: aix/virtio_serial
+
+on:
+  push:
+    branches: [main]
+    paths: ["aix/virtio_serial/**", "aix/virtio/**", "aix/ci/**", "ci/**", ".forgejo/workflows/aix-virtio_serial.yml"]
+  workflow_dispatch:
+
+enable-openid-connect: true
+
+# One AIX guest: never build two drivers in it at once. (The runner takes one job at a time, too.)
+concurrency:
+  group: aix-guest
+  cancel-in-progress: false
+
+env:
+  DRIVER: virtio_serial
+  PACKAGE: aix_virtio_serial
+  CHANGELOG_PATHS: "aix/virtio_serial aix/virtio"
+
+jobs:
+  package:
+    if: ${{ vars.AIX_RUNNER != '' }}
+    runs-on: ${{ vars.AIX_RUNNER }}
+    timeout-minutes: 90
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    env:
+      AIX_GUEST_SSH: ${{ vars.AIX_GUEST_SSH }}
+    steps:
+      - name: Clone
+        run: |
+          set -eu
+          rm -rf src out
+          # The whole history: the version counts the commits of the day.
+          git -c http.extraHeader="Authorization: bearer ${{ forgejo.token }}" \
+            clone --quiet "${{ forgejo.server_url }}/${{ forgejo.repository }}.git" src
+          git -C src -c http.extraHeader="Authorization: bearer ${{ forgejo.token }}" \
+            fetch --quiet origin "${{ forgejo.sha }}"
+          git -C src checkout --quiet FETCH_HEAD
+
+      - name: Work out the version
+        id: version
+        run: |
+          set -eu
+          export TZ=UTC
+          day=$(git -C src log -1 --format=%cd --date=format-local:%Y%m%d)
+          nth=$(git -C src log --format=%cd --date=format-local:%Y%m%d | grep -c "^$day\$")
+          # expr reads 0105 as 105, where the shell's arithmetic would take it for octal.
+          mmdd=$(expr "$(echo "$day" | cut -c5-8)" + 0)
+          echo "1.$(echo "$day" | cut -c3-4).$mmdd.$nth" | tee version.txt
+          echo "version=$(cat version.txt)" >> "$GITHUB_OUTPUT"
+          echo "$PACKAGE $(cat version.txt), commit $(git -C src rev-parse --short HEAD)"
+
+      - name: Build, package and test in the AIX guest
+        run: |
+          set -eu
+          : "${AIX_GUEST_SSH:?vars.AIX_GUEST_SSH is not set}"
+          ssh_() { ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes \
+                       -o LogLevel=ERROR "$AIX_GUEST_SSH" "$@"; }
+          job=/var/tmp/virtio-ci-$DRIVER-$$
+          ver=$(cat version.txt)
+          bff=$DRIVER-$ver.bff
+          tar -C src -cf - aix | ssh_ "rm -rf $job && mkdir -p $job && cd $job && tar -xf -"
+          rc=0
+          ssh_ "cd $job && ksh aix/ci/build-package.sh $DRIVER $ver $job/out &&
+                ksh aix/ci/test-package.sh $DRIVER $job/out/$bff" || rc=$?
+          mkdir -p out
+          [ $rc -ne 0 ] || ssh_ "cat $job/out/$bff" > "out/$bff"
+          ssh_ "rm -rf $job"
+          [ $rc -eq 0 ]
+          ls -l out
+
+      # The registry takes uploads from main alone.
+      - name: Publish to the package registry
+        if: ${{ forgejo.ref == 'refs/heads/main' }}
+        env:
+          AUD: ${{ vars.AUD }}
+        run: |
+          set -eu
+          ver=$(cat version.txt)
+          PACKAGES_JWT=$(curl --fail -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$AUD" | jq -r .value)
+          echo "::add-mask::$PACKAGES_JWT"
+          export PACKAGES_JWT
+          sh src/ci/publish-package.sh "$PACKAGE" "$ver" "out/$DRIVER-$ver.bff"
+
+  # The publisher is reachable only inside the cluster, and the AIX runner is a Mac outside it.
+  publish:
+    needs: package
+    if: ${{ vars.AIX_RUNNER != '' && forgejo.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: https://github.com/actions/checkout@v7
+        with:
+          fetch-depth: 0  # the changelog lists the commits since the last published build
+
+      - name: Publish to the update publisher
+        # The publisher stores it in the landing pages' layout, without an appcast. The changelog
+        # (aix/ci/changelog.sh) is the published one with an entry for this build on top.
+        env:
+          APPCAST: "false"
+          AUD: ${{ vars.AUD }}
+          PUBLISHER_URL: ${{ vars.PUBLISHER_URL }}
+          UPDATES_URL: ${{ vars.UPDATES_URL }}
+          VERSION: ${{ needs.package.outputs.version }}
+        run: |
+          set -eu
+          command -v jq >/dev/null || { apt-get update -qq && apt-get install -y -qq jq; }
+          ver=${VERSION:?the package job's version}
+          f="$DRIVER-$ver.bff"
+          PACKAGES_JWT=$(curl --fail -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$AUD" | jq -r .value)
+          echo "::add-mask::$PACKAGES_JWT"
+          mkdir -p out
+          curl --fail -sS -H "Authorization: bearer $PACKAGES_JWT" -o "out/$f" \
+            "${{ forgejo.server_url }}/api/packages/${GITHUB_REPOSITORY%%/*}/generic/$PACKAGE/$ver/$f"
+          if sh aix/ci/changelog.sh "$PACKAGE" "$ver" . >CHANGELOG.md; then
+            CHANGELOG=CHANGELOG.md sh ci/publisher-client.sh "$PACKAGE" "$ver" "$ver" "out/$f"
+          else
+            echo "changelog: none for $PACKAGE $ver, the published one stays"
+            sh ci/publisher-client.sh "$PACKAGE" "$ver" "$ver" "out/$f"
+          fi
