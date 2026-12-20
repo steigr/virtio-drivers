@@ -133,7 +133,7 @@ jobs:
         run: |
           set -eu
           command -v jq >/dev/null || { apt-get update -qq && apt-get install -y -qq jq; }
-          ver=${VERSION:?the package job's version}
+          ver=${VERSION:?no version from the package job}
           f="$DRIVER-$ver.bff"
           PACKAGES_JWT=$(curl --fail -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
             "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$AUD" | jq -r .value)
