@@ -5,10 +5,11 @@
 # version and latest), and to the update publisher (its AIX landing page), with a changelog.
 #
 # The runner is a host runner on the Mac beside dompteur's aix73 guest, which it reaches over ssh with its own
-# key (qga-guests-mac, label aix, as virtualization/qemu-guest-agent's AIX workflow uses it). That guest has no
-# virtio devices (dompteur's QEMU policy gives pseries none), so the job checks the package and what cfgmgr does
-# with it, not the adapter; aix/tests/boot-aix.sh boots a guest that has both. What the guest needs: gcc and make
-# from the AIX Toolbox, bos.adt.insttools (mkinstallp), bos.adt.include, and root for the ssh user (installp).
+# key: qga-guests-mac (label aix), registered at the organisation; virtualization/qemu-guest-agent's AIX workflow
+# uses it too. That guest has no virtio devices (dompteur's QEMU policy gives pseries none), so the job checks the
+# package and what cfgmgr does with it, not the adapter; aix/tests/boot-aix.sh boots a guest that has both. What
+# the guest needs: gcc and make from the AIX Toolbox, bos.adt.insttools (mkinstallp), bos.adt.include, and root
+# for the ssh user (installp).
 #
 # Where things are comes from Actions variables, so nothing about the infrastructure is in this repository:
 #   vars.AIX_RUNNER      the runner's label; unset: no job runs
