@@ -15,8 +15,10 @@
 #                              (irix/shim, irix/kernel.c) and a fake virtio-serial device
 #   macos/virtio_9p            p9fs_proto.c, the kext's 9P2000.L client, against stand-ins for
 #                              the xnu headers (macos/shim) and a fake transport
+#   aix/virtio_9p              the AIX copy of the 9P2000.L client (aix/virtio_9p/p9.c), with
+#                              AIX's errno numbers; and aix/virtio/virtq.c under the IRIX rings' test
 #
-# The tests here live outside irix/ and macos/ so that changing them does not start the guest
+# The tests here live outside irix/, macos/ and aix/ so that changing them does not start the guest
 # workflows, which build and publish a driver on every change to its directory.
 
 ROOT	:= $(abspath ..)
@@ -33,7 +35,7 @@ OUT	?= $(ROOT)/build/host
 IRIX_CPPFLAGS	= -I$(TESTS)/irix/shim -I$(ROOT)/irix/virtio
 MACOS_CPPFLAGS	= -D_DEFAULT_SOURCE -I$(TESTS)/macos/shim -I$(ROOT)/macos/virtio_9p
 
-test: irix-virtio irix-virtio_9p irix-virtio_serial macos-virtio_9p
+test: irix-virtio irix-virtio_9p irix-virtio_serial macos-virtio_9p aix-virtio aix-virtio_9p
 
 irix-virtio:
 	$(MAKE) -C $(ROOT)/irix/virtio/tests test CC="$(CC)" CFLAGS="$(CFLAGS)" OUT="$(OUT)"
@@ -65,7 +67,22 @@ $(OUT)/test_p9fs_proto: $(TESTS)/macos/virtio_9p/test_p9fs_proto.c $(ROOT)/macos
 	$(CC) $(CFLAGS) $(MACOS_CPPFLAGS) -o $@ $(TESTS)/macos/virtio_9p/test_p9fs_proto.c \
 		$(ROOT)/macos/virtio_9p/p9fs_proto.c
 
+# The AIX rings are the IRIX ones without cache maintenance: the IRIX test, against them.
+aix-virtio: $(OUT)/test_virtq_aix
+	$(OUT)/test_virtq_aix
+
+$(OUT)/test_virtq_aix: $(ROOT)/irix/virtio/tests/test_virtq.c $(ROOT)/aix/virtio/virtq.c $(ROOT)/aix/virtio/virtq.h
+	mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -I$(ROOT)/aix/virtio -o $@ $(ROOT)/irix/virtio/tests/test_virtq.c $(ROOT)/aix/virtio/virtq.c
+
+aix-virtio_9p: $(OUT)/test_p9_aix
+	$(OUT)/test_p9_aix
+
+$(OUT)/test_p9_aix: $(TESTS)/aix/virtio_9p/test_p9.c $(ROOT)/aix/virtio_9p/p9.c $(ROOT)/aix/virtio_9p/p9.h
+	mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -I$(ROOT)/aix/virtio_9p -o $@ $(TESTS)/aix/virtio_9p/test_p9.c $(ROOT)/aix/virtio_9p/p9.c
+
 clean:
 	rm -rf $(OUT)
 
-.PHONY: test irix-virtio irix-virtio_9p irix-virtio_serial macos-virtio_9p clean
+.PHONY: test irix-virtio irix-virtio_9p irix-virtio_serial macos-virtio_9p aix-virtio aix-virtio_9p clean
