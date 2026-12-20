@@ -1,7 +1,7 @@
 /*
  * The vnode operations of the 9P filesystem for AIX.
  *
- * File data is not cached: read and write go to the host a message at a time
+ * Locks are the guest's own (v9_lockctl).  File data is not cached: read and write go to the host a message at a time
  * through a bounce buffer, so what the host changes is seen at once and close
  * has nothing to flush.  There is no VM segment behind a file, so mmap and
  * running programs from a mount are not supported (vn_map says ENOSYS).
@@ -23,10 +23,12 @@
 #include <sys/errno.h>
 #include <fcntl.h>
 #include <sys/file.h>
+#include <sys/flock.h>
 #include <sys/lock_alloc.h>
 #include <sys/lock_def.h>
 #include <sys/malloc.h>
 #include <sys/poll.h>
+#include <sys/shm.h>
 #include <sys/sleep.h>
 #include <sys/time.h>
 #include <sys/uio.h>
@@ -109,6 +111,9 @@ p9node_free(struct p9node *pn)
 	struct p9mount *pm = pn->pn_mnt;
 	struct p9_client *c = PN_CLIENT(pn);
 	int last = pm->pm_unmounted && pn == pm->pm_root;
+
+	/* The segment's dirty pages need the fids: first. */
+	v9_vm_release(pn);
 
 	if (pn->pn_rfid != P9_NOFID)
 		(void)p9_clunk(c, pn->pn_rfid);
@@ -360,6 +365,23 @@ pn_io_fid(struct p9node *pn, int writing, p9_u32 *fidp)
 	return err;
 }
 
+int
+p9node_io_fid(struct p9node *pn, int writing, p9_u32 *fidp)
+{
+	return pn_io_fid(pn, writing, fidp);
+}
+
+offset_t
+p9node_size(struct p9node *pn)
+{
+	offset_t size;
+
+	simple_lock(&pn->pn_lock);
+	size = (offset_t)pn->pn_attr.size;
+	simple_unlock(&pn->pn_lock);
+	return size;
+}
+
 /* mode is R_ACC, W_ACC and X_ACC bits. */
 static int
 pn_access(struct p9node *pn, int mode, struct ucred *cr)
@@ -553,7 +575,10 @@ pn_truncate(struct p9node *pn, offset_t len)
 	memset(&s, 0, sizeof(s));
 	s.valid = P9_SETATTR_SIZE | P9_SETATTR_MTIME | P9_SETATTR_ATIME;
 	s.size = (p9_u64)len;
+	v9_vm_writeback(pn);
 	err = p9_setattr(PN_CLIENT(pn), pn_name_fid(pn), &s);
+	if (err == 0)
+		v9_vm_truncate(pn, len);
 	(void)pn_refresh(pn, 1);
 	return err;
 }
@@ -791,7 +816,7 @@ v9_rdwr(struct vnode *vp, enum uio_rw rw, int32long64_t flags, struct uio *uio,
 	struct p9_client *c = PN_CLIENT(pn);
 	unsigned char *buf;
 	p9_u32 fid, done, n, k;
-	offset_t off;
+	offset_t off, start;
 	int err = 0, moved = 0;
 
 	if (vp->v_type == VDIR)
@@ -806,6 +831,8 @@ v9_rdwr(struct vnode *vp, enum uio_rw rw, int32long64_t flags, struct uio *uio,
 		return EROFS;
 	if ((err = pn_io_fid(pn, rw == UIO_WRITE, &fid)) != 0)
 		return err;
+	/* A mapping's stores reach the host before this reads or overwrites them. */
+	v9_vm_writeback(pn);
 	buf = xmalloc(VIRTIO_9P_IOSIZE, 12, kernel_heap);
 	if (buf == 0)
 		return ENOMEM;
@@ -831,7 +858,7 @@ v9_rdwr(struct vnode *vp, enum uio_rw rw, int32long64_t flags, struct uio *uio,
 			if ((err = pn_refresh(pn, 1)) == 0)
 				uio->uio_offset = (offset_t)pn->pn_attr.size;
 		}
-		off = uio->uio_offset;
+		off = start = uio->uio_offset;
 		while (err == 0 && uio->uio_resid > 0) {
 			n = uio->uio_resid < VIRTIO_9P_IOSIZE ?
 			    (p9_u32)uio->uio_resid : VIRTIO_9P_IOSIZE;
@@ -859,6 +886,8 @@ v9_rdwr(struct vnode *vp, enum uio_rw rw, int32long64_t flags, struct uio *uio,
 		pn->pn_attrtime = -1;		/* mtime moved */
 		simple_unlock(&pn->pn_lock);
 		lock_done(&pn->pn_fidlock);
+		/* A mapping reads what this wrote, not the pages from before. */
+		v9_vm_invalidate(pn, start, off - start);
 	}
 	xmfree(buf, kernel_heap);
 	if (vap != 0 && pn_refresh(pn, 0) == 0)
@@ -872,8 +901,9 @@ v9_rdwr_attr(struct vnode *vp, enum uio_rw rw, int32long64_t flags,
     struct uio *uio, ext_t ext, caddr_t vinfo, struct vattr *pre,
     struct vattr *post, struct ucred *cr)
 {
-	if (pre != 0 && v9_getattr(vp, pre, cr) != 0)
-		pre = 0;
+	/* The attributes before, as rdwr_attr's caller asks; none if they fail. */
+	if (pre != 0)
+		(void)v9_getattr(vp, pre, cr);
 	return v9_rdwr(vp, rw, flags, uio, ext, vinfo, post, cr);
 }
 
@@ -884,6 +914,7 @@ v9_fsync(struct vnode *vp, int32long64_t flags, int32long64_t vinfo,
 	struct p9node *pn = VTOPN(vp);
 	p9_u32 fid;
 
+	v9_vm_writeback(pn);
 	simple_lock(&pn->pn_lock);
 	fid = pn->pn_wfid;
 	simple_unlock(&pn->pn_lock);
@@ -1184,16 +1215,31 @@ v9_ioctl(struct vnode *vp, int32long64_t cmd, caddr_t arg, size_t flags, ext_t e
 	return ENOTTY;
 }
 
+/* A mapping holds the vnode, as OpenAFS's does, until its unmap. */
 static int
 v9_map(struct vnode *vp, caddr_t addr, uint32long64_t len, uint32long64_t off,
     uint32long64_t flags, struct ucred *cr)
 {
-	return ENOSYS;
+	struct p9node *pn = VTOPN(vp);
+	int err;
+
+	if (vp->v_type != VREG)
+		return ENODEV;
+	if ((err = pn_refresh(pn, 1)) != 0)
+		return err;
+	if ((err = v9_vm_map(pn, (flags & SHM_RDONLY) != 0)) != 0)
+		return err;
+	pn_hold(pn);
+	return 0;
 }
 
 static int
 v9_unmap(struct vnode *vp, int32long64_t flags, struct ucred *cr)
 {
+	struct p9node *pn = VTOPN(vp);
+
+	v9_vm_unmap(pn, (flags & SHM_RDONLY) != 0);
+	pn_rele(pn);
 	return 0;
 }
 
@@ -1204,11 +1250,26 @@ v9_fclear(struct vnode *vp, int32long64_t flags, offset_t off, offset_t len,
 	return ENOSYS;
 }
 
+/*
+ * Advisory locks are the guest's, kept on the gnode by AIX's own engine, as
+ * fifo_lockctl does (common_reclock with no lock callbacks): they bind the
+ * guest's programs, not the host's.  The size is for a lock at SEEK_END.
+ */
 static int
 v9_lockctl(struct vnode *vp, offset_t off, struct eflock *lckdat, int32long64_t cmd,
     int (*retry_fcn)(), ulong *retry_id, struct ucred *cr)
 {
-	return EINVAL;
+	struct p9node *pn = VTOPN(vp);
+	offset_t size;
+	int err;
+
+	if ((err = pn_refresh(pn, 0)) != 0)
+		return err;
+	simple_lock(&pn->pn_lock);
+	size = (offset_t)pn->pn_attr.size;
+	simple_unlock(&pn->pn_lock);
+	return common_reclock(&pn->pn_gnode, size, off, lckdat, (int)cmd, retry_fcn,
+	    retry_id, 0, 0);
 }
 
 static int
@@ -1254,7 +1315,7 @@ struct vnodeops virtio_9p_vnodeops = {
 	v9_select,
 	v9_symlink,
 	v9_readdir,
-	(void *)v9_einval,	/* vn_strategy */
+	(void *)v9_vm_strategy,	/* vn_strategy: how the VMM finds the pager */
 	ENOSYS_OP,		/* vn_revoke */
 	ENOSYS_OP,		/* vn_getacl */
 	ENOSYS_OP,		/* vn_setacl */

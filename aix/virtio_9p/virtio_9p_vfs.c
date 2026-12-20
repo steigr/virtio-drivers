@@ -401,8 +401,14 @@ v9_cfg_init(struct uio *uio)
 	if (!v9_gfs_added) {
 		if ((err = pincode((int (*)())virtio_9p_config)) != 0)
 			return err;
+		if ((err = v9_vm_init()) != 0) {
+			kmsg("9p: no pager for mmap: error %d\n", err);
+			(void)unpincode((int (*)())virtio_9p_config);
+			return err;
+		}
 		if ((err = gfsadd(VIRTIO_9P_GFS, &virtio_9p_gfs)) != 0 &&
 		    err != EBUSY) {
+			v9_vm_fini();
 			(void)unpincode((int (*)())virtio_9p_config);
 			return err;
 		}
@@ -411,6 +417,7 @@ v9_cfg_init(struct uio *uio)
 	err = p9dev_attach(&cfg.c_dds);
 	if (err != 0 && p9dev_count() == 0) {
 		(void)gfsdel(VIRTIO_9P_GFS);
+		v9_vm_fini();
 		(void)unpincode((int (*)())virtio_9p_config);
 		v9_gfs_added = 0;
 	}
@@ -432,6 +439,7 @@ v9_cfg_term(struct uio *uio)
 	if (p9dev_count() == 0 && v9_gfs_added) {
 		/* With no device there can be no mount. */
 		(void)gfsdel(VIRTIO_9P_GFS);
+		v9_vm_fini();
 		(void)unpincode((int (*)())virtio_9p_config);
 		v9_gfs_added = 0;
 	}

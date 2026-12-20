@@ -102,9 +102,11 @@ def test_readdir(bits, n):
 
 
 def test_mmap_and_exec(share):
-    rc, out = guest(f"mkdir -p {MNT}/u; /tmp/p9test.64 mmap {MNT}/u; rm -rf {MNT}/u", timeout=120)
-    check("mmap is refused, not wrong", "mmap read" in out and "FAIL  mmap read" in out, out)
-    # AIX's loader reads a program in without mmap.
+    for bits in ("64", "32"):
+        rc, out = guest(f"mkdir -p {MNT}/u; /tmp/p9test.{bits} mmap {MNT}/u; rm -rf {MNT}/u", timeout=300)
+        bad = [line for line in out.splitlines() if line.startswith("FAIL")]
+        check(f"mmap from a {bits}-bit program: shared, written, private", rc == 0 and not bad
+              and "0 failed" in out, "\n      ".join(bad) or out)
     with open(os.path.join(share, "hello.c"), "w") as f:
         f.write('#include <stdio.h>\nint main(void) { puts("ran from 9p"); return 0; }\n')
     rc, out = guest(f"gcc -o {MNT}/hello {MNT}/hello.c && {MNT}/hello; "

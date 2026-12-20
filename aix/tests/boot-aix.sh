@@ -12,6 +12,8 @@
 #             gone when QEMU exits
 # P9_SHARE    the host directory the 9p device shares, tag "share" (default
 #             workdir/share); P9_READONLY=1 shares it read-only
+# VIRTIO_MODERN 1 for modern-only (non-transitional) devices instead of QEMU's
+#             default transitional ones; AIX does not configure those (../README.md)
 #
 # The vSCSI disk keeps the address, serial and WWN dompteur gives it: AIX knows
 # its root disk by them.  The console is logged to workdir/console.log, the guest
@@ -34,12 +36,14 @@ fi
 
 p9_ro=
 [ "${P9_READONLY:-0}" = 1 ] && p9_ro='  readonly = "on"'
+kind=
+[ "${VIRTIO_MODERN:-0}" = 1 ] && kind=-non-transitional
 snapshot=-snapshot
 [ "${AIX_PERSIST:-0}" = 1 ] && snapshot=
 
 cat > "$work/virtio.cfg" <<EOF
 [device "vser0"]
-  driver = "virtio-serial-pci"
+  driver = "virtio-serial-pci$kind"
   bus = "pci.0"
   addr = "0x2"
 
@@ -85,7 +89,7 @@ cat > "$work/virtio.cfg" <<EOF
 $p9_ro
 
 [device "v9p0"]
-  driver = "virtio-9p-pci"
+  driver = "virtio-9p-pci$kind"
   bus = "pci.0"
   addr = "0x3"
   fsdev = "fs0"

@@ -15,7 +15,7 @@ all: alltargets
 include ../virtio/virtio.mk
 
 OBJS	= $(OBJDIR)/p9.o $(OBJDIR)/virtio_9p_dev.o $(OBJDIR)/virtio_9p_vfs.o \
-	  $(OBJDIR)/virtio_9p_vnops.o
+	  $(OBJDIR)/virtio_9p_vnops.o $(OBJDIR)/virtio_9p_vm.o
 HDRS	= p9.h virtio_9p.h virtio_9p_impl.h $(VIRTIO_HDRS)
 
 alltargets: $(OBJDIR)/$(DRIVER) $(OBJDIR)/cfgvio9p $(OBJDIR)/ucfgvio9p \
@@ -36,6 +36,10 @@ $(OBJDIR)/virtio_9p_vfs.o: virtio_9p_vfs.c $(HDRS)
 $(OBJDIR)/virtio_9p_vnops.o: virtio_9p_vnops.c $(HDRS)
 	mkdir -p $(OBJDIR)
 	$(CC) $(KCFLAGS) -c -o $@ virtio_9p_vnops.c
+
+$(OBJDIR)/virtio_9p_vm.o: virtio_9p_vm.c $(HDRS)
+	mkdir -p $(OBJDIR)
+	$(CC) $(KCFLAGS) -c -o $@ virtio_9p_vm.c
 
 $(OBJDIR)/$(DRIVER): $(OBJS) $(TRANS) $(OBJDIR)/kernex.exp
 	$(LD) $(KLDFLAGS) -e virtio_9p_config -o $@ $(OBJS) $(TRANS)

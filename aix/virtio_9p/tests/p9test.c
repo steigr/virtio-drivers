@@ -2,9 +2,8 @@
  * What the 9p filesystem has to do for a program, run in a directory on a
  * mount.  Prints a line per check and exits non-zero if any failed:
  *
- *	p9test all DIR          every check here but the two below
- *	p9test mmap DIR         mmap: not supported by the AIX filesystem
- *	p9test locks DIR        fcntl locks: not supported either
+ *	p9test all DIR          every check here but mmap
+ *	p9test mmap DIR         mmap alone
  *	p9test readdir DIR N    N files in a fresh directory, listed back
  *	p9test mkbig FILE MB    a file of MB megabytes of the pattern
  *	p9test ckbig FILE MB    check it
@@ -602,6 +601,7 @@ main(int argc, char **argv)
 		test_attrs();
 		test_perms();
 		test_unlinked();
+		test_locks();
 		test_concurrent();
 		printf("%d failed\n", failed);
 		return failed != 0;

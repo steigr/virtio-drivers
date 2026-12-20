@@ -1,7 +1,7 @@
 * virtio-serial (virtio console, multiport) on QEMU's pseries machine: AIX
 * names the PCI function by its subsystem IDs, vendor 0x1af4 device 3, byte
-* swapped: f41a0300.  QEMU gives the modern (non-transitional) function the same
-* subsystem, so this definition should cover it too; only transitional has run.
+* swapped: f41a0300.  QEMU gives a modern-only (non-transitional) function
+* subsystem 0x1100 whatever it is (f41a0011), which no definition can tell apart.
 PdDv:
 	type = "f41a0300"
 	class = "adapter"

@@ -14,8 +14,8 @@ IDs (`devices.pci.f41a0300`), defines `vser0` from the predefined device in
 [virtio_serial.add](virtio_serial.add), and runs the Configure method `cfgvioser`. That loads the
 driver from `/usr/lib/drivers/pci/virtioser`, gives it a major number and 32 minors, attaches the
 device and makes the special files. `rmdev -l vser0` runs `ucfgvioser`, which undoes all of that.
-Only the virtio 1.0 interface is used. QEMU's default, transitional function (0x1003) has run;
-the modern-only one (0x1043) is accepted but has not.
+Only the virtio 1.0 interface is used, of QEMU's default, transitional function (0x1003). A
+modern-only one (`virtio-serial-pci-non-transitional`) is not configured: see [../README.md](../README.md).
 
 ## Build
 
@@ -39,11 +39,13 @@ functions for want of `libcsys.a`. `make uninstall` removes it again (`rmdev -dl
 ```
 
 `read`, `write`, `select`/`poll`, `FIONREAD` and `VIRTIO_SERIAL_GETINFO`
-([virtio_serial.h](virtio_serial.h)) work as on a pipe. One program can have a port open at a
-time. `read` returns end of file while nothing is connected to the host end, and `poll` reports
-`POLLIN` then (AIX has no `POLLHUP`). A port is not a tty, so `getty` cannot run on one. Ports are
-found once, when the adapter is configured: a port added or removed later is ignored with a
-message in the kernel log.
+([virtio_serial.h](virtio_serial.h)) work as on a pipe. One program can have a port open at a time.
+`read` returns end of file while nothing is connected to the host end, and `poll` reports `POLLIN`
+then (AIX has no `POLLHUP`). A port is not a tty, so `getty` cannot run on one. A console port
+(QEMU's `virtconsole`, port 0) is an exception to the end of file: QEMU tells the guest when its
+host end connects but never when it goes, so a read there waits instead. Ports are found once, when
+the adapter is configured: a port added or removed later is ignored with a message in the kernel
+log.
 
 ## The interrupt
 

@@ -38,10 +38,12 @@ umount /mnt/host
 AIX's `mount -v 9p` wants a helper program, whose interface is IBM's own, so `mount_9p` calls
 `vmount` itself.
 
-- Data is not cached: every read and write is a round trip to the host, so the host's changes are
-  seen at once and there is nothing to flush.
-- Programs run from a mount: AIX's loader reads them in. Not supported: `mmap`; `fcntl` locks; ACLs and extended
-  attributes; making FIFOs or device files. A FIFO on the host is one local to the guest, as over
+- `read` and `write` are not cached: every one is a round trip to the host, so the host's changes
+  are seen at once. `mmap` works through a VM segment paged from and to the host by a kernel
+  process (`v9pvm`); `read` and `write` keep in step with a file's mapping, and `msync`, `fsync`
+  or the last close of the file put its stores on the host. Programs run from a mount.
+- `fcntl` locks work, among the guest's programs: they are AIX's own, not the host's.
+- Not supported: ACLs and extended attributes; making FIFOs or device files. A FIFO on the host is one local to the guest, as over
   NFS: AIX opens it itself, and a reader waits for a writer in the guest. Every mount is `nodev`:
   device files on the host show, and do not open.
 - Without `owners` every file shows the owner the host gives it, and `chown` has no effect. With
@@ -59,5 +61,5 @@ AIX's `mount -v 9p` wants a helper program, whose interface is IBM's own, so `mo
 
 ## Testing
 
-`tests/p9test.c` is the IRIX port's filesystem test, with `mmap` and locks split off; `tests/run_tests.py`
+`tests/p9test.c` is the IRIX port's filesystem test; `tests/run_tests.py`
 drives a guest booted by [../tests/boot-aix.sh](../tests/boot-aix.sh) ([../CLAUDE.md](../CLAUDE.md)).

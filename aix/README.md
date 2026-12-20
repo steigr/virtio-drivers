@@ -16,8 +16,10 @@ consoles through the PowerVM virtual devices QEMU emulates.
 Each device is an AIX adapter with a predefined device in the ODM (`devices.pci.f41a0300` and
 `devices.pci.f41a0900`: AIX names a PCI function by its subsystem IDs, byte swapped), so `cfgmgr`
 defines it at boot and its Configure method loads the extension and attaches it; `rmdev`
-undoes that. Only the virtio 1.0 interface is used. QEMU's default, transitional, functions
-have run; the code takes the modern-only ones (`-non-transitional`) too, which have not.
+undoes that. Only the virtio 1.0 interface is used, of QEMU's default, transitional, functions.
+Modern-only ones (`-non-transitional`) are not configured: QEMU gives every one of them the same
+subsystem ID (AIX calls each `devices.pci.f41a0011`), so no ODM definition can tell a
+virtio-serial from a virtio-9p one.
 
 **Maturity:** **Beta.** Both run end to end on AIX 7.3 TL4 (7300-04-00-2546) under QEMU 11.1 with
 the AIX patch, POWER9 under TCG, with interrupts and polled. Nothing else has run them.
@@ -40,6 +42,7 @@ port, whose host tests cover them.
 - QEMU's `pseries` only: the interrupt is computed the way QEMU wires INTx (`intr_level=auto`), and
   DMA uses real addresses, which is what QEMU's virtio does without `iommu_platform`. Under PowerVM
   or with an IOMMU in the way they would need DMA services (`d_map_*`) instead.
-- Devices on the first PCI bus of a PHB only; no hot plug.
-- 9p: no `mmap` (programs do run from a mount: AIX's loader reads them); no `fcntl` locks; no
-  caching, so every read and write is a round trip.
+- Devices on the first PCI bus of a PHB only; no hot plug. `intr_level=auto` is only checked on
+  the first PHB; on another, see what `vmstat -i` counts and give the level.
+- 9p: read and write are not cached, every one a round trip; `mmap` pages through a VM segment.
+  Locks are the guest's own.

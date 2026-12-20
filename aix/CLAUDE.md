@@ -45,7 +45,9 @@ console is `$WORK/console.log`; `00c9` there is a crash, and the next boot has t
   `CFG_QVPD` returning the ports so that `cfgvioser` can make the special files.
 - `p9.c`: the IRIX port's 9P2000.L client, with AIX's errno numbers. `virtio_9p_dev.c`: the device,
   several of them, chosen by tag. `virtio_9p_vfs.c`: the gfs and mount, and `virtio_9p_config`, the
-  entry (SYS_CFGKMOD). `virtio_9p_vnops.c`: vnode operations, uncached I/O through a bounce buffer. QEMU's 9p
+  entry (SYS_CFGKMOD). `virtio_9p_vnops.c`: vnode operations, uncached I/O through a bounce buffer;
+  locks are `common_reclock`'s, as `fifo_lockctl`'s are. `virtio_9p_vm.c`: mmap, a V_CLIENT segment per
+  mapped file paged by a kernel process (the strategy only queues; it may not sleep). QEMU's 9p
   server ignores the attach's aname, so `aname=` is walked a component at a time after it.
 
 ## Non-obvious constraints
@@ -93,6 +95,12 @@ console is `$WORK/console.log`; `00c9` there is a crash, and the next boot has t
   read the socket; until then the chardev counts the client as connected and refuses the next one.
   The serial tests close a host end while the guest reads, and get a stuck one unstuck by opening
   the port in the guest (`connect` in `tests/run_tests.py`).
+- **QEMU gives every modern-only virtio function subsystem 0x1100**, so AIX names them all
+  `f41a0011` and no PdDv tells serial from 9p; class names (`communication-controller`) are longer
+  than a PdDv type and do not match. Only transitional devices are configured.
+- **The VMM finds a client segment's pager through `gn_ops->vn_strategy`**: the function registered
+  with `vm_mount(D_REMOTE, (dev_t)fn, nbufs)` must also be the vnodeops' `vn_strategy`, and it is
+  called with one argument, a `buf` list, as a driver's strategy (OpenAFS's comment says the same).
 - **The guest agent's socket takes one client**: a background guest command is `start()` and
   `wait()` on the same connection, not a second `ga.Agent`.
 
@@ -100,7 +108,8 @@ console is `$WORK/console.log`; `00c9` there is a crash, and the next boot has t
 
 AIX 7.3 TL4 (7300-04-00-2546) under QEMU 11.1 TCG, POWER9, on an Apple host only, both drivers,
 transitional devices, through `boot-aix.sh` and the two `run_tests.py`: virtio_serial 20 of 20
-(interrupts and polled; 4 MiB echoed both ways), virtio_9p 48 of 48 (64 MiB written and read at
-about 98 MiB/s, a build reading its sources from the share, programs run from it), and both
-configured by `cfgmgr` at boot. Say so rather than implying KVM, PowerVM, other levels or
-non-transitional devices.
+(interrupts and polled; 4 MiB echoed both ways), virtio_9p 49 of 49 (64 MiB written and read at
+about 98 MiB/s, mmap from 64- and 32-bit programs, locks, a build reading its sources from the
+share, programs run from it) and 12 of 12 on a read-only device, and both configured by `cfgmgr`
+at boot. Modern-only devices boot but are not configured. Say so rather than implying KVM,
+PowerVM or other levels.
