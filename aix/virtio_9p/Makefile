@@ -49,14 +49,14 @@ $(OBJDIR)/cfgvio9p.o: cfgvio9p.c virtio_9p.h $(VIRTIO)/cfgvirtio.h $(VIRTIO)/vir
 	$(CC) $(UCFLAGS) -c -o $@ cfgvio9p.c
 
 $(OBJDIR)/cfgvio9p: $(OBJDIR)/cfgvio9p.o $(OBJDIR)/cfgvirtio.o
-	$(CC) -maix64 -o $@ $(OBJDIR)/cfgvio9p.o $(OBJDIR)/cfgvirtio.o -lcfg -lodm
+	$(CC) -maix64 $(ULDFLAGS) -o $@ $(OBJDIR)/cfgvio9p.o $(OBJDIR)/cfgvirtio.o -lcfg -lodm
 
 $(OBJDIR)/ucfgvio9p: $(OBJDIR)/cfgvio9p
 	cp $(OBJDIR)/cfgvio9p $@
 
 $(OBJDIR)/mount_9p: mount_9p.c virtio_9p.h
 	mkdir -p $(OBJDIR)
-	$(CC) $(UCFLAGS) -o $@ mount_9p.c
+	$(CC) $(UCFLAGS) $(ULDFLAGS) -o $@ mount_9p.c
 
 $(OBJDIR)/p9test: tests/p9test.c
 	mkdir -p $(OBJDIR)

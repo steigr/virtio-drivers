@@ -18,6 +18,13 @@ cfgmgr -l pci0       # vser0 / v9p0 Available
 rmdev -l vser0       # unconfigure (and unload); mkdev -l vser0 configures again
 ```
 
+The installp filesets, as root in AIX from a copy of `aix/` (what the workflows run over ssh):
+
+```sh
+ksh aix/ci/build-package.sh virtio_9p 1.26.1220.1 /var/tmp/out     # devices.pci.f41a0900.rte
+DEVICE=1 ksh aix/ci/test-package.sh virtio_9p /var/tmp/out/virtio_9p-1.26.1220.1.bff   # KEEP=1 leaves it in
+```
+
 End to end, from the host, against an installed AIX 7.3 disk with gcc and dompteur's guest agent
 (the `aix73` release's disk, or an APFS clone of it: `cp -c`):
 
@@ -101,6 +108,10 @@ console is `$WORK/console.log`; `00c9` there is a crash, and the next boot has t
 - **The VMM finds a client segment's pager through `gn_ops->vn_strategy`**: the function registered
   with `vm_mount(D_REMOTE, (dev_t)fn, nbufs)` must also be the vnodeops' `vn_strategy`, and it is
   called with one argument, a `buf` list, as a driver's strategy (OpenAFS's comment says the same).
+- **mkinstallp takes ODM files from `<root>/.info`** named `<fileset>.<name>.odmadd`, `.odmdel` and
+  `.unodmadd` (`/usr/lpp/bos/README.MKINSTALLP`, Note 10); there is no template keyword for them.
+  The usr part's config script saw no adapters with installp's ODMDIR (the usr part's
+  `/usr/lib/objrepos`, which has no CuDv): a script that asks about adapters sets `ODMDIR=/etc/objrepos`.
 - **The guest agent's socket takes one client**: a background guest command is `start()` and
   `wait()` on the same connection, not a second `ga.Agent`.
 
@@ -111,5 +122,9 @@ transitional devices, through `boot-aix.sh` and the two `run_tests.py`: virtio_s
 (interrupts and polled; 4 MiB echoed both ways), virtio_9p 49 of 49 (64 MiB written and read at
 about 98 MiB/s, mmap from 64- and 32-bit programs, locks, a build reading its sources from the
 share, programs run from it) and 12 of 12 on a read-only device, and both configured by `cfgmgr`
-at boot. Modern-only devices boot but are not configured. Say so rather than implying KVM,
+at boot. The filesets (`aix/ci`), in that guest: installed, configured by `cfgmgr`, used, refused
+removal while a 9p mount was busy, removed with nothing left, a new level over an old one with the
+adapter Available, installed over a `make install`, and configured at boot; and in dompteur's
+`aix73` CI guest, which has no virtio devices, through the workflows' steps. Modern-only devices
+boot but are not configured. Say so rather than implying KVM,
 PowerVM or other levels.
