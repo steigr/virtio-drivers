@@ -1,7 +1,8 @@
 # virtio-drivers
 
 Guest drivers for virtio devices on systems that never had them: IRIX 6.5 under the
-IRIS emulator (`irix/iris`), and Mac OS X 10.0 to 10.15 under QEMU. Each driver
+IRIS emulator (`irix/iris`), Mac OS X 10.0 to 10.15 under QEMU, and AIX 7.3 under QEMU's
+`pseries` machine. Each driver
 is named after the virtio device it drives, and has its own folder, build file, README and
 release workflow.
 
@@ -18,9 +19,12 @@ release workflow.
 | [virtio_vsock](macos/virtio_vsock) | Mac OS X | socket | 0.2.4 | Beta on PowerPC 10.0 to 10.3 and Intel 10.6 |
 | [virtio_serial](irix/virtio_serial) | IRIX | console (multiport) | date | Beta: runs on IP28 and IP35 |
 | [virtio_9p](irix/virtio_9p) | IRIX | 9P transport | date | Beta: runs on IP28 and IP35 |
+| [virtio_serial](aix/virtio_serial) | AIX | console (multiport) | | Beta: runs on AIX 7.3 TL4 under QEMU (TCG) |
+| [virtio_9p](aix/virtio_9p) | AIX | 9P transport (share, with `mount_9p`) | | Beta: runs on AIX 7.3 TL4 under QEMU (TCG) |
 
 [irix/virtio](irix/virtio) is the IRIX transport layer (split rings, virtio-mmio on GIO,
-virtio-pci) that both IRIX drivers link in.
+virtio-pci) that both IRIX drivers link in; [aix/virtio](aix/virtio) is AIX's (split rings,
+virtio-pci, and the ODM Configure methods' common part).
 
 **Stable**: runs end to end on the releases or machines named, in daily use by the test guests and
 installers. **Beta**: runs end to end on some of them; the rest compile, or are not yet checked
@@ -34,6 +38,9 @@ macos/ci/            builds and packages a kext in the Panther guest of the maco
 irix/<driver>/       sources, Makefile (smake), init script, tests, README.md
 irix/virtio/         the shared transport layer and virtio.mk, which each IRIX Makefile includes
 irix/ci/             builds, installs and describes an inst package in the IRIX guest
+aix/<driver>/        sources, Makefile (AIX make), ODM definitions (.add), tests, README.md
+aix/virtio/          the shared transport layer and virtio.mk, which each AIX Makefile includes
+aix/tests/           boot-aix.sh (an AIX 7.3 guest with both devices) and ga.py (its guest agent)
 ci/                  runner side, both platforms: package registry and update publisher uploads
 tests/               host tests of the code that runs without a kernel (make -C tests)
 .forgejo/workflows/  one workflow per driver: <platform>-<driver>.yml, and ci.yml
@@ -44,11 +51,12 @@ tests/               host tests of the code that runs without a kernel (make -C 
 `make -C tests` builds and runs, on the build host, with ASan, UBSan and warnings as errors:
 the IRIX split rings and 9P client (their tests are beside them, in `irix/*/tests`), the IRIX
 `virtio_serial` driver as it is, against stand-ins for the IRIX kernel and a fake
-virtio-serial device, and the Mac OS X kext's 9P client, against stand-ins for the xnu
-headers. `ci.yml` runs them on every pull request and push, with coverage
+virtio-serial device, the Mac OS X kext's 9P client, against stand-ins for the xnu
+headers, and the AIX copies of the split rings and the 9P client. `ci.yml` runs them on every pull request and push, with coverage
 ([gocov](https://code.stei.gr/coverage)), and lints `ci/` with shellcheck and the sources with
-cppcheck. The host tests live outside `irix/` and `macos/` so that changing them does not
-rebuild and republish a driver.
+cppcheck. The host tests live outside `irix/`, `macos/` and `aix/` so that changing them does not
+rebuild and republish a driver. The AIX drivers have no release workflow yet: they are built and
+tested in an AIX guest by hand ([aix/CLAUDE.md](aix/CLAUDE.md)).
 
 ## Releases
 

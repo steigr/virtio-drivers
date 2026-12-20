@@ -1,0 +1,54 @@
+* virtio-9p on QEMU's pseries machine: AIX names the PCI function by its
+* subsystem IDs, vendor 0x1af4 device 9, byte swapped: f41a0900.  QEMU gives a
+* modern-only (non-transitional) function subsystem 0x1100 whatever it is
+* (f41a0011), which no definition can tell apart.
+PdDv:
+	type = "f41a0900"
+	class = "adapter"
+	subclass = "pci"
+	prefix = "v9p"
+	devid = "0xf41a0900"
+	base = 0
+	has_vpd = 0
+	detectable = 1
+	chgstatus = 0
+	bus_ext = 0
+	fru = 1
+	led = 0
+	setno = 1
+	msgno = 0
+	catalog = ""
+	DvDr = "pci/virtio9p"
+	Define = "/usr/lib/methods/define_rspc"
+	Configure = "/usr/lib/methods/cfgvio9p"
+	Change = "/usr/lib/methods/chggen_rspc"
+	Unconfigure = "/usr/lib/methods/ucfgvio9p"
+	Undefine = "/usr/lib/methods/undefine"
+	Start = ""
+	Stop = ""
+	inventory_only = 0
+	uniquetype = "adapter/pci/f41a0900"
+
+* The interrupt: "auto" is QEMU pseries INTx (LSI 0x1200 + slot mod 4 on the
+* first PHB), "none" polls, a number is taken as the level.
+PdAt:
+	uniquetype = "adapter/pci/f41a0900"
+	attribute = "intr_level"
+	deflt = "auto"
+	values = ""
+	width = ""
+	type = "R"
+	generic = "DU"
+	rep = "s"
+	nls_index = 0
+
+PdAt:
+	uniquetype = "adapter/pci/f41a0900"
+	attribute = "intr_priority"
+	deflt = "3"
+	values = "3"
+	width = ""
+	type = "P"
+	generic = "D"
+	rep = "nl"
+	nls_index = 0
