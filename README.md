@@ -95,3 +95,9 @@ Everything about the runners and the infrastructure is configured on the organis
 The drivers were separate repositories until 2026-11-10, imported here with their history:
 `macos/virtioblock`, `virtioconsole`, `virtiotablet`, `virtionet`, `virtiorand`, `virtiovsock` and
 `irix/virtio` (whose `vioser` and `p9fs` are now `virtio_serial` and `virtio_9p`).
+
+## Mirror
+
+This repository lives at <https://git.stei.gr/virtualization/virtio-drivers>;
+<https://github.com/steigr/virtio-drivers> is a mirror of it. Pull requests opened on GitHub are imported
+there, reviewed and merged, and reach GitHub with the next export.
